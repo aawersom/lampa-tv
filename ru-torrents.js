@@ -22,7 +22,8 @@
  * 9) Filter: Качество, then Сезон — in the menu and in the chosen values next to «Фильтр».
  * 10) Episode list: «S01/101 Name.mkv» (season folder, episode ×100) read as S1E1; names without TMDB are clean and alike.
  * 11) A series' releases show their bitrate: size / running time of the episodes they hold (Lampa shows it only for films).
- * 12) Spare parser jac-red.ru, asked from here when the configured ones fail, find nothing or are slow (CUB rewrites it in settings).
+ * 12) Spare parsers jr.maxvol.pro and jac.black, asked from here when the configured one fails, finds nothing or only a few
+ *     releases, or is slow; their releases are joined to its own (CUB rewrites the parser settings to jac.red).
  * 13) A pressed release keeps the data TorrServer saved with it (start notes, tor-updater's record) — see keepSaved.
  * Patched: Parser.get callback (merge + rank) and the torrents component's sortWithViewed, which Lampa
  * calls after every sort (components/torrents.js sortResults). Already-opened releases stay pinned on top.
@@ -30,7 +31,7 @@
 (function () {
     'use strict';
     if (window.lampa_tv_ru_torrents) return;
-    window.lampa_tv_ru_torrents = '1.27.0';
+    window.lampa_tv_ru_torrents = '1.28.0';
 
     var RANK = 'RuRank';
     var FOREIGN = ['piratebay', 'pirate bay', 'yts', 'knaben', '1337x', 'eztv', 'rarbg', 'torrentgalaxy', 'tgx',
@@ -770,50 +771,67 @@
             if (params && typeof params === 'object') Object.defineProperty(params, '__ruJson', { value: json, writable: true, configurable: true, enumerable: false });
         }
 
-        // 12) Spare parser (owner, 2026-11-04). Only jac.red answers the TV now (jacred.su dead, jac.black behind Cloudflare
-        //     hangs); jac-red.ru answers too, but CUB's server module «engineer» rewrites it to jac.red in the parser settings
-        //     at every start. So it is asked from here, through Lampa's own Jackett request (Parser.jackett: same filters,
-        //     same native channel): when the configured parsers fail, find nothing, or have not answered in SPARE_AFTER.
-        //     Its results are the same releases as jac.red's (TV 2026-11-04: 254 of 256 hashes in common) — a stand-by.
-        var SPARE = 'http://jac-red.ru', SPARE_AFTER = 6000;
-        function found(json) { return !!(json && json.Results && json.Results.length); }
+        // 12) Spare parsers (owner, 2026-11-04; two of them and joined since 2026-12-10). The configured parser is jac.red
+        //     (CUB's server module «engineer» rewrites the parser settings to it at every start), and alone it is not
+        //     enough: for «Jackass 3D / Чудаки 3D» it found nothing — it knows those releases as «Чудаки 3» — while
+        //     jr.maxvol.pro found 8 and jac.black 4, two of them from yts with 96 seeders; the old films around it had 3–6
+        //     releases. jac-red.ru, the only spare till then, did not answer from the TV's network at all (6 s lost on
+        //     every such search). So two spares are asked together, through Lampa's own Jackett request (Parser.jackett:
+        //     same filters, same native channel): jr.maxvol.pro — jac.red's base behind another search — and jac.black —
+        //     a base of its own, foreign trackers included. They are asked when the configured parser fails, finds fewer
+        //     than FEW releases, or has not answered in SPARE_AFTER; they get SPARE_WAIT, and what they found is joined to
+        //     the configured parser's releases (the same release twice becomes one row in mergeSame).
+        var SPARES = ['https://jr.maxvol.pro', 'http://jac.black'], SPARE_AFTER = 6000, SPARE_WAIT = 4000, FEW = 10;
+        function count(json) { return json && json.Results ? json.Results.length : 0; }
         function ask(params, oncomplite, onerror) {
             var useSpare = Lampa.Parser.jackett && Lampa.Storage.field('parser_torrent_type') === 'jackett';
             if (!useSpare) return orig.call(Lampa.Parser, params, oncomplite, onerror);
-            var settled = false, main = null, spare = null, started = false; // main/spare: { json } or { error }
-            var finish = function (json, from) {
+            var settled = false, main = null, spares = null, pending = 0, late = false, timer, wait; // main/spares: { json } or { error }
+            var done = function (fn, arg) {
                 if (settled) return;
                 settled = true;
                 clearTimeout(timer);
-                if (from === 'spare') console.log('RuTorrents', 'spare parser answered', (json.Results || []).length);
-                oncomplite(json);
+                clearTimeout(wait);
+                fn(arg);
             };
-            var settle = function () { // both have answered, neither found anything
-                if (settled || !main || (started && !spare)) return;
-                if (main.json) return finish(main.json, 'main');
-                if (spare && spare.json) return finish(spare.json, 'spare');
-                settled = true;
-                clearTimeout(timer);
-                onerror(main.error);
+            var join = function (answers) { // the first answer with the releases of all of them
+                var out = {}, list = [];
+                Object.keys(answers[0]).forEach(function (k) { out[k] = answers[0][k]; });
+                answers.forEach(function (json) { list = list.concat(json.Results || []); });
+                out.Results = list;
+                return out;
             };
-            var startSpare = function (why) {
-                if (started || settled) return;
-                started = true;
-                console.log('RuTorrents', 'spare parser asked:', why);
-                Lampa.Parser.jackett(params, SPARE, '', 1, function (json) {
-                    spare = { json: json };
-                    if (found(json)) finish(json, 'spare'); else settle();
-                }, function (e) { spare = { error: e }; settle(); });
+            var decide = function () {
+                if (settled) return;
+                if (main && count(main.json) >= FEW) return done(oncomplite, main.json); // enough: as Lampa got it
+                if (!spares) {
+                    if (main) startSpares(main.error ? 'error' : count(main.json) ? 'only ' + count(main.json) + ' found' : 'nothing found');
+                    return;
+                }
+                if (pending && !late) return; // the spares still have their time
+                var answers = (main ? [main] : []).concat(spares).filter(function (a) { return a.json; }).map(function (a) { return a.json; });
+                var total = answers.reduce(function (n, json) { return n + count(json); }, 0);
+                if (!main) { // the configured parser is still silent: the spares' releases now, an empty hand waits for it
+                    if (total) { console.log('RuTorrents', 'spare parsers answered', total); done(oncomplite, join(answers)); }
+                    return;
+                }
+                if (!answers.length) return done(onerror, main.error);
+                console.log('RuTorrents', 'spare parsers added', total - count(main.json), 'to', count(main.json));
+                done(oncomplite, join(answers));
             };
-            var timer = setTimeout(function () { startSpare('no answer in ' + SPARE_AFTER / 1000 + ' s'); }, SPARE_AFTER);
-            orig.call(Lampa.Parser, params, function (json) {
-                main = { json: json };
-                if (found(json)) return finish(json, 'main');
-                if (!started) startSpare('nothing found'); else settle();
-            }, function (e) {
-                main = { error: e };
-                if (!started) startSpare('error'); else settle();
-            });
+            var startSpares = function (why) {
+                if (spares || settled) return;
+                console.log('RuTorrents', 'spare parsers asked:', why);
+                spares = SPARES.map(function () { return {}; });
+                pending = SPARES.length;
+                wait = setTimeout(function () { late = true; decide(); }, SPARE_WAIT);
+                SPARES.forEach(function (base, i) {
+                    var got = function (key, value) { if (spares[i].json || spares[i].error) return; spares[i][key] = value; pending--; decide(); };
+                    Lampa.Parser.jackett(params, base, '', 1, function (json) { got('json', json || {}); }, function (e) { got('error', e || 'error'); });
+                });
+            };
+            timer = setTimeout(function () { startSpares('no answer in ' + SPARE_AFTER / 1000 + ' s'); }, SPARE_AFTER);
+            orig.call(Lampa.Parser, params, function (json) { main = { json: json || {} }; decide(); }, function (e) { main = { error: e }; decide(); });
         }
 
         function run(params, oncomplite, onerror) {
@@ -850,7 +868,7 @@
             openCards[card.id] = (openCards[card.id] || 0) + 1;
             var params = { url: '', component: 'torrents', search: buttonSearch(card), search_one: card.title, search_two: card.original_title, movie: card, page: 1 };
             var p = prefetched = { key: searchKey(params), id: card.id, time: Date.now(), done: false, json: null, waiters: [] };
-            setTimeout(function () { if (!p.done) finish(p); }, SPARE_AFTER + 2000 * (parseInt(Lampa.Storage.field('parse_timeout'), 10) || 15) + 5000);
+            setTimeout(function () { if (!p.done) finish(p); }, SPARE_AFTER + SPARE_WAIT + 2000 * (parseInt(Lampa.Storage.field('parse_timeout'), 10) || 15) + 5000);
             run(params, function (json) {
                 p.json = json;
                 finish(p);

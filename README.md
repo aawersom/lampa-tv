@@ -6,9 +6,9 @@ Installed on the TV (Lampa → Настройки → Расширения): eve
 the Kinopoisk rating was removed with the ko3ik ratings plugin instead). Lampa keeps only the URLs
 (`https://aawersom.github.io/lampa-tv/<file>.js`) and downloads each plugin at every start with a `reset=<random>`
 parameter, so a pushed change reaches the TV at its next Lampa start (GitHub Pages deploys in about a minute).
-A copy of every plugin on the TV, these included, is kept in `D:\Works\lampa-plugins-mirror`.
+A copy of every plugin on the TV, these included, is kept in `D:\Works\Lampa\_repos\lampa-plugins-mirror`.
 
-Versions (2026-11-17, Lampa core 3.4.7): ru-torrents 1.27.0, similar 1.1.2, quick-start 1.14.1, no-dmca 1.2.0, poster-heal 1.6.0,
+Versions (2026-11-17, Lampa core 3.4.7): ru-torrents 1.28.0, similar 1.1.2, quick-start 1.14.1, no-dmca 1.2.0, poster-heal 1.6.0,
 no-tv-channels 1.0.0, imdb-ratings 1.5.0, tmdb-route 1.3.1, catalog-next 1.6.2, tor-updater 0.1.6-tv.4, imdb-filter 1.0.4.
 Check before every push (a push is the deploy to the TV): `sh check.sh` — the syntax of every plugin, then every test; a
 non-zero exit names what failed. `git config core.hooksPath .githooks` (once per clone) runs it on `git push`.
@@ -28,8 +28,9 @@ non-zero exit names what failed. `git config core.hooksPath .githooks` (once per
   the warm-up uses the same release. A pressed release keeps the data TorrServer saved with it (TorrServer gives a resting torrent
   the data of Lampa's add instead — the start notes went with it; `node test/ru-torrents-boot.test.cjs`).
   Card buttons: «Смотреть» opens «Торренты» at once, the online source gets its own «Онлайн» button, no «Подписаться» bell.
-  Spare parser: jac-red.ru is asked through Lampa's own Jackett request when the configured parsers fail, find nothing or are silent
-  6 s (CUB's «engineer» module rewrites it in the settings at every start); one answer reaches Lampa.
+  Spare parsers: jr.maxvol.pro and jac.black are asked together through Lampa's own Jackett request when the configured parser
+  (jac.red — CUB's «engineer» module rewrites the settings to it at every start) fails, finds fewer than 10 releases or is silent 6 s;
+  they get 4 s, and their releases are joined to its own (TV 2026-12-10: «Jackass 3D» — jac.red 0, the spares 8 and 4).
   A series' release shows its bitrate: size / running time of the episodes its title says it holds (TMDB season times).
   Lampa's filter menu is built from only the releases that add a voice, tracker or season to it (same menu): opening «Торренты»
   with 880 releases no longer freezes the screen for 1 s (`node test/filter-menu.test.cjs` checks the menu stays the same).
