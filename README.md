@@ -8,7 +8,7 @@ the Kinopoisk rating was removed with the ko3ik ratings plugin instead). Lampa k
 parameter, so a pushed change reaches the TV at its next Lampa start (GitHub Pages deploys in about a minute).
 A copy of every plugin on the TV, these included, is kept in `D:\Works\Lampa\_repos\lampa-plugins-mirror`.
 
-Versions (2026-11-17, Lampa core 3.4.7): ru-torrents 1.28.0, similar 1.1.2, quick-start 1.14.1, no-dmca 1.2.0, poster-heal 1.6.0,
+Versions (2026-11-17, Lampa core 3.4.7): ru-torrents 1.28.0, similar 1.1.2, quick-start 1.14.1, no-dmca 1.2.0, poster-heal 1.7.0,
 no-tv-channels 1.0.0, imdb-ratings 1.5.0, tmdb-route 1.3.1, catalog-next 1.6.2, tor-updater 0.1.6-tv.4, imdb-filter 1.0.4.
 Check before every push (a push is the deploy to the TV): `sh check.sh` — the syntax of every plugin, then every test; a
 non-zero exit names what failed. `git config core.hooksPath .githooks` (once per clone) runs it on `git push`.
@@ -56,7 +56,7 @@ non-zero exit names what failed. `git config core.hooksPath .githooks` (once per
   host named in CUB's ad lists (`/api/ad/get/preroll`, `/banner`) is sent to a closed local port and fails at once — the core's error
   path starts the video. The 3.8-s «Реклама» splash stays. Not reached: adverts marked `vast_api: 3` (Google IMA frame)
   (`node test/no-ads.test.cjs`).
-- `poster-heal.js` — each poster always from one of two hosts that let the WebView cache it for a year (CUB's mirror imagetmdb.<cub_domain> and imagetmdb.com since 1.6.0 — nl.imagetmdb.com is cut on the TV line, de dead; chosen by
+- `poster-heal.js` — since 1.7.0 the two hosts are the first two that answer from an ordered list (CUB's Timeweb mirror imagetmdb.cubnotrip.top, imagetmdb.com, the mirror Lampa is on, nl, pl): the TV moves between a Russian line and a VPN with a Polish exit, and no fixed pair is right for both. The host check loads a real 38 KB poster (a line that cuts a host after 16 KB let the old 4 KB check through), and the hosts set aside are remembered for the next start. Before: each poster always from one of two hosts that let the WebView cache it for a year (CUB's mirror imagetmdb.<cub_domain> and imagetmdb.com since 1.6.0 — nl.imagetmdb.com is cut on the TV line, de dead; chosen by
   the poster path, half each — twice the connections, repeat showings from the disk cache); every retry of a poster goes to the next working
   host (the other cacheable one, lampa.byskaz.ru), never the same twice; a host is set aside for 10 min only when 8 errors in 10 s *and* two
   checks with one poster in a row fail, and comes back only after it answered a check; posters Lampa gave up on, or whose retry hangs, are loaded again 3 s after a failure, on return, on network

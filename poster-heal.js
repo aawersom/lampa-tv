@@ -22,7 +22,17 @@
  *      a long absence;
  *    - a host set aside comes back only after it answered: when its 10 min are over it is checked again and stays
  *      aside meanwhile (1.4.0 let the time run out — a dead host got half of the new posters back every 10 min).
- * 2) Heal. Posters loaded again — from every working host in turn, nl/de/pl/image.tmdb.org last — 3 s after a failure, when
+ *    2026-12-13 (1.7.0) the TV moves between two networks — a Russian line (TMDB itself blocked, foreign hosting cut
+ *    after ~16 KB at times) and a VPN with a Polish exit (everything answers) — and Lampa's own mirror moves with it
+ *    (core Mirrors: cub.best = Cloudflare, durex.monster = a certificate expired since 2026-01, cubnotrip.top =
+ *    Timeweb). No fixed pair is right for both, and a host cut after 16 KB passed the w92 check (4 KB) while failing
+ *    every poster. So:
+ *    - the hosts are a list in order — CUB's Timeweb mirror (answers from RU, KZ and PL), imagetmdb.com, the mirror
+ *      Lampa uses now, nl, pl — and the posters come from the first two that answer;
+ *    - the check loads a real w300 poster (38 KB): a host cut on this line fails it and is set aside;
+ *    - the hosts set aside are remembered: at the next start they stay aside until their check answers, so the
+ *      first screen does not wait 15 s on a host that was cut an hour ago.
+ * 2) Heal. Posters loaded again — from every working host in turn, the ones set aside and de/image.tmdb.org last — 3 s after a failure, when
  *    Lampa is visible again, when the network comes back, and every 30 s: the cards that gave up
  *    (`.card__img-broken`: region code + URL), and Lampa's retries still hanging 20 s after the last failure (a retry
  *    has no 15-s timer, it would never fail nor become a stub). At most 3 times a poster; when a host that was set
@@ -31,20 +41,33 @@
 (function () {
     'use strict';
     if (window.lampa_tv_poster_heal) return;
-    window.lampa_tv_poster_heal = '1.6.0';
+    window.lampa_tv_poster_heal = '1.7.0';
 
     // ---- 1) hosts ----
-    // 2026-11-20 from the TV's line: nl.imagetmdb.com connects but never answers (cut on the line), de is dead since
-    // 11-16, pl 15 s a poster; CUB's mirror 0.39 s and imagetmdb.com 0.54 s for 12 posters at once, both cacheable
-    function cacheable() { // CUB's host follows Lampa's current mirror
-        var cub = (window.Lampa && Lampa.Manifest && Lampa.Manifest.cub_domain) || 'cub.black';
-        return ['https://imagetmdb.' + cub + '/', 'http://imagetmdb.com/'];
-    }
-    function backup() { return ['http://lampa.byskaz.ru/tmdb/img/']; }
-    var LAST = ['http://nl.imagetmdb.com/', 'http://de.imagetmdb.com/', 'http://pl.imagetmdb.com/', 'https://image.tmdb.org/']; // heal only
     var https = function (list) { return location.protocol === 'https:' ? list.filter(function (h) { return h.indexOf('http:') !== 0; }) : list; };
+    // every host that sends cache headers, in the order they are taken. Which of them answer depends on the network the
+    // TV is in (2026-12-13: all but de from the Polish exit; on the Russian line Cloudflare and OVH were cut after 16 KB
+    // in October, nl in November), so the check decides, not this list
+    function cacheHosts() {
+        var cub = (window.Lampa && Lampa.Manifest && Lampa.Manifest.cub_domain) || '';
+        var list = ['https://imagetmdb.cubnotrip.top/', 'http://imagetmdb.com/'];
+        if (cub && cub !== 'cubnotrip.top') list.push('https://imagetmdb.' + cub + '/'); // the mirror Lampa picked for this network
+        return https(list.concat(['http://nl.imagetmdb.com/', 'http://pl.imagetmdb.com/']));
+    }
+    function cacheable() { // the first two that answer: twice the connections, and a poster keeps its host
+        var all = cacheHosts(), live = all.filter(up);
+        return (live.length ? live : all).slice(0, 2);
+    }
+    function backup() { return https(['http://lampa.byskaz.ru/tmdb/img/']); }
+    var LAST = ['http://de.imagetmdb.com/', 'https://image.tmdb.org/']; // heal only
+    // 38 KB: a line that cuts a host after 16 KB lets a w92 poster (4 KB) through and fails every real one
+    var CHECK = 't/p/w300/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg';
+    var KEY = 'lampa_tv_poster_down';
 
     var down = {}, errors = {}, pick = {}, brokenAt = {}, checking = {};
+    // the hosts that failed their last check start set aside (their time already over: the check at start asks them)
+    try { JSON.parse(localStorage.getItem(KEY) || '[]').forEach(function (h) { down[h] = 1; }); } catch (e) {}
+    function remember() { try { localStorage.setItem(KEY, JSON.stringify(Object.keys(down))); } catch (e) {} }
     // a host set aside comes back only after it answered a check: when its 10 min are over it is asked again and stays
     // aside meanwhile. Just letting the time run out sent half of the new posters to a dead host every 10 min, each one
     // waiting out Lampa's 15-s timer before its retry went elsewhere (de.imagetmdb.com, dead since 2026-11-16).
@@ -55,8 +78,8 @@
     };
     function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
     function chain(p) { // the hosts for one poster in the order its tries go: its cacheable host, the other one, the backups
-        var cached = https(cacheable()), first = cached[hash(p) % cached.length];
-        return (first ? [first] : []).concat(cached.filter(function (h) { return h !== first; }), https(backup()));
+        var cached = cacheable(), first = cached[hash(p) % cached.length];
+        return (first ? [first] : []).concat(cached.filter(function (h) { return h !== first; }), backup());
     }
     function firstUp(list) { return list.filter(up)[0] || list[0]; }
     function after(p, failed) { // the next host after the one that just failed, never the same one again
@@ -69,11 +92,11 @@
         return m ? m[1].split('?')[0].replace(/\/+/g, '/') : '';
     }
 
-    // one small poster from each host: a host that answers is (back) in, one that fails twice in a row is set aside for
+    // one real poster from each host: a host that answers is (back) in, one that fails twice in a row is set aside for
     // 10 min. Twice: a single stalled connection is not a dead host (2026-11-16: ~40 % of connections through the
     // router's tunnel hung), and setting a good host aside sends its posters to the backup without cache headers.
     function check(list) {
-        (list || https(cacheable().concat(backup()))).forEach(function (host) {
+        (list || cacheHosts().concat(backup())).forEach(function (host) {
             if (checking[host]) return;
             checking[host] = true;
             var ask = function (again) {
@@ -92,11 +115,12 @@
                         if (!down[host]) console.log('PosterHeal', 'host does not answer, set aside for 10 min:', host);
                         down[host] = Date.now() + 10 * 60 * 1000;
                     }
+                    remember();
                 };
                 var t = setTimeout(function () { im.src = ''; settle(false); }, 8000);
                 im.onload = function () { settle(im.naturalWidth > 0); };
                 im.onerror = function () { settle(false); };
-                im.src = host + 't/p/w92/1sIAsLSaMwm3mb7Y6jISMv56McR.jpg?r=' + Date.now();
+                im.src = host + CHECK + '?r=' + Date.now();
             };
             ask(true);
         });
@@ -124,7 +148,7 @@
         var broken = Lampa.TMDB.broken;
         Lampa.TMDB.broken = function (url) {
             var src = String(url || ''), p = path(src), now = Date.now();
-            var host = https(cacheable().concat(backup())).filter(function (h) { return src.indexOf(h) === 0; })[0];
+            var host = cacheHosts().concat(backup()).filter(function (h) { return src.indexOf(h) === 0; })[0];
             if (p) {
                 pick[p] = after(p, host); // Lampa's next try of this poster goes to the next host
                 brokenAt[p] = now;
@@ -191,7 +215,8 @@
         var left = list.length;
         var finish = function () { if (--left === 0) busy = false; };
         list.forEach(function (c) {
-            var hosts = chain(c.p).filter(up).concat(chain(c.p).filter(function (h) { return !up(h); }), https(LAST));
+            // the hosts in use, then every other one (set aside or not), each once
+            var hosts = chain(c.p).concat(cacheHosts(), https(LAST)).filter(function (h, i, a) { return a.indexOf(h) === i; });
             tryHosts(hosts, c.p, 0, function (src) {
                 if (src) {
                     c.img.onerror = function () {};
